@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_(no unreleased changes yet)_
+
+## [2.3.0] - 2026-12-02
+
 ### Changed
 
 - **RabbitMQ 4.3 moved to 4.4.** 4.4.0 shipped on 2026-10-20 and its first patch release, 4.4.1, on 2026-11-16. This template moves a data service to a new minor line on the first patch release, not on the .0, and 4.3 is supported only until 2027-01-31 (4.4 until 2027-07-31). The breaking changes in upstream's 4.4.0 notes concern OAuth 2 discovery, one management endpoint and message headers written by RabbitMQ 3.13 and earlier; this stack configures no OAuth 2 and calls no management endpoint. The image also moves its Erlang/OTP from 27 to 29 and its base from Ubuntu 24.04 to 26.04, read from the two images (4.3.8 and 4.4.1). Pinned as `4.4-management@sha256:d7494945…`, an index that carries linux/amd64, checked against the registry. `git pull` and `docker compose up -d` is the whole upgrade.
