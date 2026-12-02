@@ -105,6 +105,10 @@ Every service runs with `security_opt: no-new-privileges:true`, so a process can
 
 The [Deployment Verification](https://github.com/heyvaldemar/nextcloud-onlyoffice-traefik-letsencrypt-docker-compose/actions/workflows/deployment-verification.yml?query=branch%3Amain) workflow runs on every push, pull request, and every day at 06:00 UTC: shellcheck + actionlint, Trivy scans of the pinned images, the weekly freshness check, and a deploy-and-test job that boots all nine services with ephemeral credentials and requires Nextcloud's `status.php` to report `installed:true` and the ONLYOFFICE `/healthcheck` to return `true`, both through Traefik.
 
+### RabbitMQ upgrades, proven
+
+`tests/e2e-rabbitmq-upgrade.sh` starts the previous RabbitMQ line (the newest 4.3) on a throwaway volume, writes a durable queue with a small and a 16 KiB persistent message, stops it cleanly, then starts the image this template pins on the same volume and requires both messages back byte for byte; a third message and a restart show the mixed store starting again. CI runs it as its own job. Note what it does not claim: the broker in the compose file has no fixed hostname, RabbitMQ keeps its data under the hostname, and a recreated container is therefore a new node beside the old directory. A host upgrade crosses the version with a fresh node, which the stack-level upgrade drill and the check on the broker's version cover; the script covers the data directory itself. ONLYOFFICE Docs 10.0 (the Community image) holds no connection to the broker in this stack, so the queue state is not something an upgrade can lose.
+
 ### Backup and restore, proven
 
 `tests/e2e-backup-restore.sh` runs against the live stack and is what CI executes after the HTTPS smoke. The scenario that matters most is the restore roundtrip: insert a marker row, restore the earliest backup, assert the marker is gone. A backup that cannot be restored fails the build. Run it yourself against a running deployment with short intervals in `.env` (`BACKUP_INIT_SLEEP=15s`, `BACKUP_INTERVAL=60s`):

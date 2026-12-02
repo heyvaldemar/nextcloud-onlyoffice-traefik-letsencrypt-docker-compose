@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_(no unreleased changes yet)_
+### Changed
+
+- **RabbitMQ 4.3 moved to 4.4.** 4.4.0 shipped on 2026-10-20 and its first patch release, 4.4.1, on 2026-11-16. This template moves a data service to a new minor line on the first patch release, not on the .0, and 4.3 is supported only until 2027-01-31 (4.4 until 2027-07-31). The breaking changes in upstream's 4.4.0 notes concern OAuth 2 discovery, one management endpoint and message headers written by RabbitMQ 3.13 and earlier; this stack configures no OAuth 2 and calls no management endpoint. The image also moves its Erlang/OTP from 27 to 29 and its base from Ubuntu 24.04 to 26.04, read from the two images (4.3.8 and 4.4.1). Pinned as `4.4-management@sha256:d7494945…`, an index that carries linux/amd64, checked against the registry. `git pull` and `docker compose up -d` is the whole upgrade.
+
+  **What the test found that the compose file does not say.** Two things, both measured.
+
+  **ONLYOFFICE Docs 10.0 does not use this broker.** The Community image's start script sets RabbitMQ, Redis and database availability to false unless a commercial `PRODUCT_EDITION` is set, and the Community image sets none; the document server logs "memory runtime detected - embedded converter runs inside DocService". In the running stack, after the connector check's conversion had gone through, the broker had 0 connections and 0 queues (CI, and the same locally), and the document server's database had no session and no table (locally). So the broker, and the PostgreSQL beside it, sit idle under Docs 10.0. They stay in this release; taking services out is a decision for a release of its own.
+
+  **A recreated broker is a new node.** RabbitMQ keeps its data under the node name, which is the container's hostname, and a container without a fixed one gets a new hostname every time it is created. The broker here has none, so every recreate, an image refresh included, starts a new node beside the old data directory and never reads it (measured: two containers on one volume, two node directories). So no old data was ever carried across an upgrade, and this is true of every earlier release too. The old directories stay in the volume, about a quarter of a megabyte each (measured on 4.4.1). I did not pin a hostname in this release. It would make the broker keep its state across upgrades, and RabbitMQ then asks for something in return: a minor upgrade leaves the new release's feature flags disabled (4.4 leaves `rabbitmq_4.4.0`), and a later minor can require them enabled, as 4.3 requires 4.2's. That is a decision for a release of its own.
+
+  **Going back.** The previous release starts a fresh 4.3 node (measured: 4.3.8 started on a volume 4.4.1 had written, under a new hostname). If you set a fixed hostname yourself in an override, going back is not possible on that directory: 4.4 writes a new message-store file format that upstream says 4.3 cannot read, and 4.3.8 on a directory 4.4.1 had written, under the same node name, did not report running in 3 minutes. Remove the broker's volume or restore it.
+
+### Added
+
+- **CI shows a RabbitMQ data directory written by 4.3 starting under 4.4.** `tests/e2e-rabbitmq-upgrade.sh`, a job of its own: the newest 4.3 (4.3.8) writes a durable queue with a small and a 16 KiB persistent message on a throwaway volume and stops cleanly; the pinned 4.4 image starts on the same volume under the same node name and has to return both messages byte for byte, in the same node directories (it read the old data, it did not start beside it); a third message and a restart show a store holding files of both formats starting again. Each check was made to fail once on purpose before it was trusted: a different node name, a starting image on the pinned line itself, and a starting image of the wrong line. The deploy job also asks the broker in the stack, which the upgrade drill replaced, which line it runs.
 
 ## [2.2.27] - 2026-11-27
 

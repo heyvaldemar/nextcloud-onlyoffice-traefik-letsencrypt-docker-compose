@@ -112,6 +112,34 @@ jobs:
           sarif_file: trivy-${{ matrix.name }}.sarif
           category: trivy-${{ matrix.name }}
 
+  rabbitmq-upgrade:
+    name: RabbitMQ - a volume the previous line wrote starts under the pinned image
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The 4.3 line writes a volume, the pinned image starts on it
+        # The stack-level upgrade drill below starts the previous release and
+        # lets `up -d` replace the broker, but the broker has no fixed
+        # hostname, so the replacement is a new node beside the old data
+        # directory and never reads it. This reads it: the newest 4.3 writes a
+        # durable queue with a small and a 16 KiB persistent message, stops
+        # cleanly, and the image the compose file pins starts on the same
+        # volume under the same node name and has to hand both back. Then a
+        # third message and a restart, so a store holding files of both
+        # formats is shown to start. When RabbitMQ 4.5 is pinned, change
+        # RABBITMQ_FROM_IMAGE and RABBITMQ_FROM_SERIES to 4.4.
+        env:
+          RABBITMQ_FROM_IMAGE: rabbitmq:4.3-management
+          RABBITMQ_FROM_SERIES: "4.3"
+        run: bash tests/e2e-rabbitmq-upgrade.sh
+
   deploy-and-test:
     name: docker compose up + Nextcloud/ONLYOFFICE HTTPS smoke
     runs-on: ubuntu-latest
@@ -339,6 +367,25 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: The stack's RabbitMQ runs the pinned line
+        # After the upgrade drill the broker here replaced a 4.3 one. This asks
+        # the broker itself which line it runs, so a stale pin or a variable in
+        # .env cannot leave an older one in place unseen. It does not ask what
+        # the document server has stored on it: ONLYOFFICE Docs 10.0 (the
+        # Community image) holds no connection to it. The image's start script
+        # sets RabbitMQ, Redis and database availability to false unless a
+        # commercial PRODUCT_EDITION is set, and this stack's broker showed 0
+        # connections and 0 queues right after the connector check's conversion.
+        run: |
+          pinned="$(grep -m1 -oE '\$\{RABBITMQ_IMAGE_TAG:-.*' "$DOCKER_COMPOSE_FILE" | sed -E -e ':a' -e 's/\$\{[A-Z0-9_]+:-([^{}]*)\}/\1/' -e 'ta')"
+          series="$(sed -E 's/^[^:]+:([0-9]+\.[0-9]+).*/\1/' <<<"$pinned")"
+          version="$(docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" exec -T -u rabbitmq rabbitmq-onlyoffice-document rabbitmqctl version | tr -d '\r')"
+          echo "RabbitMQ in the stack: $version (the compose file pins the $series line)"
+          case "$version" in
+            "$series".*) ;;
+            *) echo "::error::the broker runs $version, not the $series line the compose file pins"; exit 1 ;;
+          esac
 
       - name: Verify a backup is produced and valid
         # Log-driven: the file named in a 'backup OK' line is complete by
