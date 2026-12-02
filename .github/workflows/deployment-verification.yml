@@ -69,8 +69,6 @@ jobs:
             env_var: NEXTCLOUD_IMAGE_TAG
           - name: onlyoffice-document
             env_var: ONLYOFFICE_DOCUMENT_IMAGE_TAG
-          - name: rabbitmq
-            env_var: RABBITMQ_IMAGE_TAG
           - name: traefik
             env_var: TRAEFIK_IMAGE_TAG
 
@@ -111,34 +109,6 @@ jobs:
         with:
           sarif_file: trivy-${{ matrix.name }}.sarif
           category: trivy-${{ matrix.name }}
-
-  rabbitmq-upgrade:
-    name: RabbitMQ - a volume the previous line wrote starts under the pinned image
-    runs-on: ubuntu-latest
-    needs: lint
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: The 4.3 line writes a volume, the pinned image starts on it
-        # The stack-level upgrade drill below starts the previous release and
-        # lets `up -d` replace the broker, but the broker has no fixed
-        # hostname, so the replacement is a new node beside the old data
-        # directory and never reads it. This reads it: the newest 4.3 writes a
-        # durable queue with a small and a 16 KiB persistent message, stops
-        # cleanly, and the image the compose file pins starts on the same
-        # volume under the same node name and has to hand both back. Then a
-        # third message and a restart, so a store holding files of both
-        # formats is shown to start. When RabbitMQ 4.5 is pinned, change
-        # RABBITMQ_FROM_IMAGE and RABBITMQ_FROM_SERIES to 4.4.
-        env:
-          RABBITMQ_FROM_IMAGE: rabbitmq:4.3-management
-          RABBITMQ_FROM_SERIES: "4.3"
-        run: bash tests/e2e-rabbitmq-upgrade.sh
 
   deploy-and-test:
     name: docker compose up + Nextcloud/ONLYOFFICE HTTPS smoke
@@ -183,8 +153,9 @@ jobs:
           NEXTCLOUD_HOSTNAME=${APP_HOSTNAME}
           NEXTCLOUD_URL=https://${APP_HOSTNAME}
           ONLYOFFICE_DOCUMENT_HOSTNAME=onlyoffice.heyvaldemarnco.net
-          ONLYOFFICE_DOCUMENT_DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           ONLYOFFICE_DOCUMENT_JWT_SECRET=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
+          # Read by v2.3.0, which the upgrade runs start on this file; ignored from v3.0.0 on.
+          ONLYOFFICE_DOCUMENT_DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           RABBITMQ_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           BACKUP_INIT_SLEEP=15s
           BACKUP_INTERVAL=60s
@@ -263,6 +234,49 @@ jobs:
       - name: Start up services using Docker Compose
         run: docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" up -d
 
+      - name: The three services v3.0.0 removed, as a host still running v2.3.0 has them
+        # v2.3.0 ran a PostgreSQL, a Redis and a RabbitMQ for the document
+        # server; v3.0.0 does not. A host that upgrades keeps their containers
+        # as orphans until `up -d --remove-orphans` (update.sh runs that), and
+        # their three volumes until someone removes them. The release notes say
+        # so and give the commands; this runs them. The upgrade drill's own
+        # `down` has already removed the previous release's containers, so the
+        # three are started here from v2.3.0's own compose file, which is what
+        # a host that has not updated yet is running. This step belongs to
+        # the v2.3.0 to v3.0.0 move and can go when v2.x is out of use.
+        run: |
+          project="$COMPOSE_PROJECT_NAME"
+          git fetch --depth=1 --quiet origin refs/tags/v2.3.0:refs/tags/v2.3.0
+          git show "v2.3.0:$DOCKER_COMPOSE_FILE" > .v2.3.0-compose.yml
+          removed="postgres-onlyoffice-document redis-onlyoffice-document rabbitmq-onlyoffice-document"
+          # shellcheck disable=SC2086
+          docker compose -f .v2.3.0-compose.yml -p "$project" up -d --no-deps --wait $removed
+          rm -f .v2.3.0-compose.yml
+          present() { docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1"; }
+          for s in $removed; do
+            [ -n "$(present "$s")" ] || { echo "::error::could not start $s from v2.3.0 to play the orphan"; exit 1; }
+          done
+          echo "running from v2.3.0 beside this stack: $removed"
+          docker compose -f "$DOCKER_COMPOSE_FILE" -p "$project" up -d --remove-orphans
+          for s in $removed; do
+            if [ -n "$(present "$s")" ]; then
+              echo "::error::up -d --remove-orphans left $s in place"
+              exit 1
+            fi
+          done
+          echo "up -d --remove-orphans removed all three"
+          # The command the release notes give for the volumes.
+          volumes="$(docker volume ls -q | grep -E '_(onlyoffice-document-postgres|redis-onlyoffice-document-data|rabbitmq-onlyoffice-document-data)$' || true)"
+          count="$(grep -c . <<<"$volumes" || true)"
+          if [ "$count" != 3 ]; then
+            echo "::error::the notes' list command should name three volumes, it named $count"
+            exit 1
+          fi
+          echo "$volumes"
+          # shellcheck disable=SC2086
+          docker volume rm $volumes
+          echo "the three volumes remained until the notes' command removed them"
+
       - name: Every volume an image declares is one this stack names
         # A VOLUME the image declares and no mount covers becomes an anonymous
         # volume: it holds data, the backups never see it, and a down/up gives
@@ -308,8 +322,10 @@ jobs:
 
       - name: Wait for ONLYOFFICE Docs to answer its healthcheck through Traefik
         # /healthcheck returns the literal string `true` once the document
-        # server is connected to Postgres, Redis, and RabbitMQ — a real
-        # end-to-end signal, not just a listening port.
+        # server is up and answering through Traefik. It does not say the
+        # document server is connected to anything: the Community image
+        # uses no database, broker or cache, and answered true while this
+        # stack's were idle. tests/e2e-document-server-standalone.sh says so.
         run: |
           # shellcheck disable=SC2016
           timeout 12m bash -c 'while ! curl -fsk "https://onlyoffice.heyvaldemarnco.net/healthcheck" | grep -qx "true"; do
@@ -368,24 +384,28 @@ jobs:
             fi
           fi
 
-      - name: The stack's RabbitMQ runs the pinned line
-        # After the upgrade drill the broker here replaced a 4.3 one. This asks
-        # the broker itself which line it runs, so a stale pin or a variable in
-        # .env cannot leave an older one in place unseen. It does not ask what
-        # the document server has stored on it: ONLYOFFICE Docs 10.0 (the
-        # Community image) holds no connection to it. The image's start script
-        # sets RabbitMQ, Redis and database availability to false unless a
-        # commercial PRODUCT_EDITION is set, and this stack's broker showed 0
-        # connections and 0 queues right after the connector check's conversion.
+      - name: The document server runs on its own and keeps its state on its volumes
+        # The Community image uses no database, broker or cache (its start
+        # script ignores DB_*, REDIS_SERVER_* and AMQP_*), so this stack gives
+        # it none. The script checks the edition, that no such variable
+        # reaches the container (and that it would notice one), and that a
+        # recreate keeps what is on its named volumes and drops what is not.
+        # The connector check then runs again on the recreated container.
+        env:
+          COMPOSE_OVERRIDES: tests/ci-connector.yml
         run: |
-          pinned="$(grep -m1 -oE '\$\{RABBITMQ_IMAGE_TAG:-.*' "$DOCKER_COMPOSE_FILE" | sed -E -e ':a' -e 's/\$\{[A-Z0-9_]+:-([^{}]*)\}/\1/' -e 'ta')"
-          series="$(sed -E 's/^[^:]+:([0-9]+\.[0-9]+).*/\1/' <<<"$pinned")"
-          version="$(docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" exec -T -u rabbitmq rabbitmq-onlyoffice-document rabbitmqctl version | tr -d '\r')"
-          echo "RabbitMQ in the stack: $version (the compose file pins the $series line)"
-          case "$version" in
-            "$series".*) ;;
-            *) echo "::error::the broker runs $version, not the $series line the compose file pins"; exit 1 ;;
-          esac
+          bash tests/e2e-document-server-standalone.sh
+          occ() { docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" exec -T -u www-data nextcloud php occ "$@"; }
+          for attempt in 1 2 3; do
+            if occ onlyoffice:documentserver --check; then
+              echo "the connector converts a file on the recreated document server"
+              exit 0
+            fi
+            echo "connector check failed on attempt $attempt; asking again in 20 s"
+            sleep 20
+          done
+          echo "::error::the connector check fails after the document server was recreated"
+          exit 1
 
       - name: Verify a backup is produced and valid
         # Log-driven: the file named in a 'backup OK' line is complete by

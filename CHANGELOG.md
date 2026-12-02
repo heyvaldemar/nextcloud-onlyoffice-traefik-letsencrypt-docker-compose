@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before upgrading
+
+- **Three services and their volumes are gone: a PostgreSQL, a Redis and a RabbitMQ that ONLYOFFICE Docs never used.** That is the one disruption of this major, and `update.sh` will not cross it on its own: run `./update.sh --allow-major` after reading this. It runs `docker compose up -d --remove-orphans`, which stops and removes the three containers (with a plain `git pull`, add `--remove-orphans` yourself). Their three volumes stay on disk, unused, until you remove them. Nothing in them is ONLYOFFICE's (see below), so there is nothing to back up for this change and nothing to copy out:
+
+  ```bash
+  docker volume ls -q | grep -E '_(onlyoffice-document-postgres|redis-onlyoffice-document-data|rabbitmq-onlyoffice-document-data)$'
+  docker volume rm $(docker volume ls -q | grep -E '_(onlyoffice-document-postgres|redis-onlyoffice-document-data|rabbitmq-onlyoffice-document-data)$')
+  ```
+
+  The first command lists what the second removes: three names, each starting with your compose project name. Nextcloud's own PostgreSQL and Redis, its data, and every ONLYOFFICE volume (data, log, cache, public files, fonts) are untouched, and so are `.env`, the hostnames and the JWT secret. `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `ONLYOFFICE_DOCUMENT_DB_*` and the `*_IMAGE_VERSION` and resource variables of the three services are no longer read; delete them from `.env` when you like, nothing complains if you do not. Recreating the document server container ends whatever editing sessions it keeps in memory, as it always did here: the services that went never held one.
+- **Going back** is a checkout of v2.3.0 and `docker compose up -d`; the three services start empty again, as they always were.
+- **If you run a commercial ONLYOFFICE edition** (`onlyoffice/documentserver-de` or `-ee`) through `ONLYOFFICE_DOCUMENT_IMAGE_TAG`, those can use a database, a broker and a cache, and this stack no longer provides any. Start from ONLYOFFICE's own `docker-compose.developer.yml` or `docker-compose.enterprise.yml` for that.
+
+### Removed
+
+- **The ONLYOFFICE PostgreSQL, Redis and RabbitMQ**, with their image pins, volumes, resource and stop-grace variables, secrets in `.env.example`, and the `DB_*`, `REDIS_SERVER_*` and `AMQP_*` settings that fed them to the document server. This reverses what v2.3.0 said it would keep; the RabbitMQ 4.3 to 4.4 move and its CI job in v2.3.0 went with the broker, and that release's notes keep the evidence.
+
+### Added
+
+- **`tests/e2e-document-server-standalone.sh`, run in CI after the connector check.** It checks that the image is the Community edition (`PRODUCT_EDITION` empty), that no `DB_*`, `REDIS_SERVER_*` or `AMQP_*` variable reaches the running container (names only, never values), and that a recreate keeps a marker on the named cache volume and drops one outside any volume. Each check was made to fail on purpose before it was trusted: the old variable names back in an override (it names `AMQP_TYPE DB_HOST AMQP_URI`), and a commercial `PRODUCT_EDITION` (`-de`); the marker outside a volume is the plant for the third, and the first check also proves itself on a container started with the names planted. The connector check, a signed request and a conversion through the document server, then runs again on the recreated container. A further step runs this release's own upgrade notes: it starts the three services from v2.3.0's compose file, as a host still on v2.3.0 has them, requires `up -d --remove-orphans` to remove all three, and requires the first command above to name their three volumes and the second to remove them.
+
+### Why
+
+- **ONLYOFFICE Docs 10.0 Community runs on its own.** The 10.0.0 image's start script sets the availability of a database, a broker and a cache from whether `PRODUCT_EDITION` is non-empty, and the Community image sets none. ONLYOFFICE's README lists `DB_*`, `REDIS_SERVER_*` and `AMQP_*` under "Enterprise and Developer Edition Parameters", and its Community compose file has a single service. The variable names did not change; the Community image does not read them. Measured on this stack at v2.3.0: the document server's database had no table and no session, the Redis no key, and the broker no connection and no queue after the connector's conversion had gone through, while the healthcheck was true throughout. Measured on the image alone, with no database, broker or cache anywhere: the healthcheck is true, the processes are nginx, supervisord and `docservice`, there is no database file, and the log says "memory runtime detected - embedded converter runs inside DocService". Nothing is embedded in the container either; there is no PostgreSQL or RabbitMQ in it. A healthcheck cannot tell "connected" from "not asking", and the connector check converts a file either way, so nothing in CI looked at what the three services held until the RabbitMQ move did.
+
 ### Fixed
 
 - **The command-line check no longer fails on a Redis that is only starting.** CI watches every process's command line for the Redis password. Redis overwrites its own arguments a moment after it starts, and that moment is one process under three names (the image's entrypoint script, `setpriv`, then `redis-server`, each an `exec` of the one before, the same pid with the same arguments). The check excused only the last name, so a read that landed on the first two failed the run, now and then. It now recognises the process by the program its arguments ask for, still only when it is under two seconds old; an older one, or any process that is not starting `redis-server`, fails as before. Found by reading the failing run, not by raising a timeout.

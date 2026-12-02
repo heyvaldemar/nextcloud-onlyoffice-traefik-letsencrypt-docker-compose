@@ -10,10 +10,7 @@ x-images:
   nextcloud-postgres: &nextcloud-postgres-image ${NEXTCLOUD_POSTGRES_IMAGE_TAG:-postgres:${NEXTCLOUD_POSTGRES_IMAGE_VERSION:-16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8}}
   nextcloud-redis: &nextcloud-redis-image ${NEXTCLOUD_REDIS_IMAGE_TAG:-redis:${NEXTCLOUD_REDIS_IMAGE_VERSION:-7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738}}
   nextcloud: &nextcloud-image ${NEXTCLOUD_IMAGE_TAG:-nextcloud:${NEXTCLOUD_IMAGE_VERSION:-35.0.3@sha256:f44180601f18e7664557232b4c5edb0eb4a82d649c05b93313f4e15909553d42}}
-  onlyoffice-postgres: &onlyoffice-postgres-image ${ONLYOFFICE_DOCUMENT_POSTGRES_IMAGE_TAG:-postgres:${ONLYOFFICE_DOCUMENT_POSTGRES_IMAGE_VERSION:-16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8}}
-  onlyoffice-redis: &onlyoffice-redis-image ${ONLYOFFICE_DOCUMENT_REDIS_IMAGE_TAG:-redis:${ONLYOFFICE_DOCUMENT_REDIS_IMAGE_VERSION:-7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738}}
   onlyoffice-document: &onlyoffice-document-image ${ONLYOFFICE_DOCUMENT_IMAGE_TAG:-onlyoffice/documentserver:${ONLYOFFICE_DOCUMENT_IMAGE_VERSION:-10.0.0@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3}}
-  rabbitmq: &rabbitmq-image ${RABBITMQ_IMAGE_TAG:-rabbitmq:${RABBITMQ_IMAGE_VERSION:-4.4-management@sha256:d74949457982b2e9d353f8c983f6b490b3b19b83c75209761c338df4c886fc52}}
 
 networks:
   nextcloud-network:
@@ -26,8 +23,6 @@ networks:
 volumes:
   nextcloud-data:
   redis-nextcloud-data:
-  redis-onlyoffice-document-data:
-  rabbitmq-onlyoffice-document-data:
   onlyoffice-document-data:
   onlyoffice-document-log:
   onlyoffice-document-cache-files:
@@ -36,7 +31,6 @@ volumes:
   onlyoffice-document-custom-fonts:
   nextcloud-postgres:
   nextcloud-postgres-backup:
-  onlyoffice-document-postgres:
   nextcloud-data-backups:
   nextcloud-database-backups:
   traefik-certificates:
@@ -257,129 +251,6 @@ services:
     # after a restart and every background job silently did not.
     restart: unless-stopped
 
-  postgres-onlyoffice-document:
-    image: *onlyoffice-postgres-image
-    # Hardening: no privilege escalation via setuid binaries
-    security_opt:
-      - no-new-privileges:true
-    # Drop every Linux capability; add back only what this image's
-    # entrypoint needs (bind :80/:443, chown its data directory, drop to
-    # its service user).
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_READ_SEARCH
-      - FOWNER
-      - SETGID
-      - SETUID
-    # Resource limits as .env-overridable defaults (e.g. NEXTCLOUD_ONLYOFFICE_POSTGRES_ONLYOFFICE_DOCUMENT_MEMORY_LIMIT=2g);
-    # the override survives every git pull.
-    # Docker's default is ten seconds, then SIGKILL. That is not always enough
-    # for this image to finish shutting down: PostgreSQL has a checkpoint to
-    # write, MariaDB has InnoDB to flush, and Redis saves its dataset on the way
-    # out. Killed halfway, the next start does crash recovery, and a Redis that
-    # held another application's file locks leaves them behind for a person to
-    # clear by hand. Sixty seconds, overridable in .env.
-    stop_grace_period: ${NEXTCLOUD_ONLYOFFICE_POSTGRES_ONLYOFFICE_DOCUMENT_STOP_GRACE_PERIOD:-60s}
-    deploy:
-      resources:
-        limits:
-          memory: ${NEXTCLOUD_ONLYOFFICE_POSTGRES_ONLYOFFICE_DOCUMENT_MEMORY_LIMIT:-1g}
-          cpus: "${NEXTCLOUD_ONLYOFFICE_POSTGRES_ONLYOFFICE_DOCUMENT_CPU_LIMIT:-1.0}"
-        reservations:
-          memory: ${NEXTCLOUD_ONLYOFFICE_POSTGRES_ONLYOFFICE_DOCUMENT_MEMORY_RESERVATION:-128m}
-          cpus: "${NEXTCLOUD_ONLYOFFICE_POSTGRES_ONLYOFFICE_DOCUMENT_CPU_RESERVATION:-0.25}"
-    volumes:
-      - onlyoffice-document-postgres:/var/lib/postgresql/data
-    environment:
-      POSTGRES_DB: ${ONLYOFFICE_DOCUMENT_DB_NAME:-onlyofficedb}
-      POSTGRES_USER: ${ONLYOFFICE_DOCUMENT_DB_USER:-onlyofficedbuser}
-      POSTGRES_HOST_AUTH_METHOD: trust
-    networks:
-      - onlyoffice-network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-    restart: unless-stopped
-
-  redis-onlyoffice-document:
-    image: *onlyoffice-redis-image
-    # Hardening: no privilege escalation via setuid binaries
-    security_opt:
-      - no-new-privileges:true
-    # Drop every Linux capability; add back only what this image's
-    # entrypoint needs (bind :80/:443, chown its data directory, drop to
-    # its service user).
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - SETGID
-      - SETUID
-    # Resource limits as .env-overridable defaults (e.g. NEXTCLOUD_ONLYOFFICE_REDIS_ONLYOFFICE_DOCUMENT_MEMORY_LIMIT=2g);
-    # the override survives every git pull.
-    # Docker's default is ten seconds, then SIGKILL. That is not always enough
-    # for this image to finish shutting down: PostgreSQL has a checkpoint to
-    # write, MariaDB has InnoDB to flush, and Redis saves its dataset on the way
-    # out. Killed halfway, the next start does crash recovery, and a Redis that
-    # held another application's file locks leaves them behind for a person to
-    # clear by hand. Sixty seconds, overridable in .env.
-    stop_grace_period: ${NEXTCLOUD_ONLYOFFICE_REDIS_ONLYOFFICE_DOCUMENT_STOP_GRACE_PERIOD:-60s}
-    deploy:
-      resources:
-        limits:
-          memory: ${NEXTCLOUD_ONLYOFFICE_REDIS_ONLYOFFICE_DOCUMENT_MEMORY_LIMIT:-256m}
-          cpus: "${NEXTCLOUD_ONLYOFFICE_REDIS_ONLYOFFICE_DOCUMENT_CPU_LIMIT:-0.5}"
-        reservations:
-          memory: ${NEXTCLOUD_ONLYOFFICE_REDIS_ONLYOFFICE_DOCUMENT_MEMORY_RESERVATION:-32m}
-          cpus: "${NEXTCLOUD_ONLYOFFICE_REDIS_ONLYOFFICE_DOCUMENT_CPU_RESERVATION:-0.1}"
-    volumes:
-      - redis-onlyoffice-document-data:/data
-    networks:
-      - onlyoffice-network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-    restart: unless-stopped
-
-  rabbitmq-onlyoffice-document:
-    image: *rabbitmq-image
-    # Hardening: no privilege escalation via setuid binaries
-    security_opt:
-      - no-new-privileges:true
-    # Resource limits as .env-overridable defaults (e.g. NEXTCLOUD_ONLYOFFICE_RABBITMQ_ONLYOFFICE_DOCUMENT_MEMORY_LIMIT=2g);
-    # the override survives every git pull.
-    deploy:
-      resources:
-        limits:
-          memory: ${NEXTCLOUD_ONLYOFFICE_RABBITMQ_ONLYOFFICE_DOCUMENT_MEMORY_LIMIT:-512m}
-          cpus: "${NEXTCLOUD_ONLYOFFICE_RABBITMQ_ONLYOFFICE_DOCUMENT_CPU_LIMIT:-0.5}"
-        reservations:
-          memory: ${NEXTCLOUD_ONLYOFFICE_RABBITMQ_ONLYOFFICE_DOCUMENT_MEMORY_RESERVATION:-64m}
-          cpus: "${NEXTCLOUD_ONLYOFFICE_RABBITMQ_ONLYOFFICE_DOCUMENT_CPU_RESERVATION:-0.1}"
-    volumes:
-      - rabbitmq-onlyoffice-document-data:/var/lib/rabbitmq
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rabbitmqdb}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set in .env - see .env.example for generation command}
-    networks:
-      - onlyoffice-network
-    healthcheck:
-      test: rabbitmq-diagnostics -q ping
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 90s
-    restart: unless-stopped
-
   onlyoffice-document:
     image: *onlyoffice-document-image
     # Hardening: no privilege escalation via setuid binaries
@@ -406,16 +277,12 @@ services:
       # custom fonts ONLYOFFICE's docs say to put here went with every down/up.
       - onlyoffice-document-custom-fonts:/usr/share/fonts/truetype/custom
     environment:
-      DB_TYPE: postgres
-      DB_HOST: postgres-onlyoffice-document
-      DB_PORT: 5432
-      DB_NAME: ${ONLYOFFICE_DOCUMENT_DB_NAME:-onlyofficedb}
-      DB_USER: ${ONLYOFFICE_DOCUMENT_DB_USER:-onlyofficedbuser}
-      DB_PWD: ${ONLYOFFICE_DOCUMENT_DB_PASSWORD:?set in .env - see .env.example for generation command}
-      AMQP_TYPE: rabbitmq
-      AMQP_URI: amqp://${RABBITMQ_USER:-rabbitmqdb}:${RABBITMQ_PASSWORD}@rabbitmq-onlyoffice-document
-      REDIS_SERVER_HOST: redis-onlyoffice-document
-      REDIS_SERVER_PORT: 6379
+      # No DB_*, AMQP_* or REDIS_* settings, on purpose. The Community image
+      # (PRODUCT_EDITION empty) runs on its own: its start script ignores
+      # them, and ONLYOFFICE's README lists them as Enterprise and Developer
+      # edition parameters. Up to v2.3.0 this stack wired a PostgreSQL, a
+      # Redis and a RabbitMQ to variables the image never read (0 tables,
+      # 0 keys, 0 broker connections).
       JWT_ENABLED: true
       JWT_SECRET: ${ONLYOFFICE_DOCUMENT_JWT_SECRET:?set in .env - see .env.example for generation command}
       JWT_HEADER: Authorization
@@ -455,10 +322,6 @@ services:
       - "traefik.docker.network=traefik-network"
     restart: unless-stopped
     depends_on:
-      postgres-onlyoffice-document:
-        condition: service_healthy
-      rabbitmq-onlyoffice-document:
-        condition: service_healthy
       nextcloud:
         condition: service_healthy
 

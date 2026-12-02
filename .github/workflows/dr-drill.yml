@@ -108,8 +108,9 @@ jobs:
           NEXTCLOUD_HOSTNAME=${APP_HOSTNAME}
           NEXTCLOUD_URL=https://${APP_HOSTNAME}
           ONLYOFFICE_DOCUMENT_HOSTNAME=onlyoffice.heyvaldemarnco.net
-          ONLYOFFICE_DOCUMENT_DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           ONLYOFFICE_DOCUMENT_JWT_SECRET=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
+          # Read by v2.3.0, which the upgrade runs start on this file; ignored from v3.0.0 on.
+          ONLYOFFICE_DOCUMENT_DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           RABBITMQ_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           BACKUP_INIT_SLEEP=15s
           BACKUP_INTERVAL=60s
@@ -203,8 +204,9 @@ jobs:
           NEXTCLOUD_HOSTNAME=${APP_HOSTNAME}
           NEXTCLOUD_URL=https://${APP_HOSTNAME}
           ONLYOFFICE_DOCUMENT_HOSTNAME=onlyoffice.heyvaldemarnco.net
-          ONLYOFFICE_DOCUMENT_DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           ONLYOFFICE_DOCUMENT_JWT_SECRET=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
+          # Read by v2.3.0, which the upgrade runs start on this file; ignored from v3.0.0 on.
+          ONLYOFFICE_DOCUMENT_DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           RABBITMQ_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
           BACKUP_INIT_SLEEP=15s
           BACKUP_INTERVAL=60s

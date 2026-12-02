@@ -4,7 +4,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14839/badge)](https://www.bestpractices.dev/projects/14839)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-This repository deploys Nextcloud with a full ONLYOFFICE Docs document server (collaborative editing of Word, Excel, and PowerPoint files inside your own cloud) behind Traefik with automatic Let's Encrypt TLS. Nine services: Nextcloud with PostgreSQL 16 and Redis, ONLYOFFICE Docs with its own PostgreSQL, Redis, and RabbitMQ, Traefik, and a scheduled backup container with companion restore scripts.
+This repository deploys Nextcloud with a full ONLYOFFICE Docs document server (collaborative editing of Word, Excel, and PowerPoint files inside your own cloud) behind Traefik with automatic Let's Encrypt TLS. Nextcloud (with its cron container) on PostgreSQL 16 and Redis, the ONLYOFFICE Docs document server (the Community image, which runs on its own: it uses no database, message queue or cache of its own), Traefik, and a scheduled backup container with companion restore scripts.
 
 📙 Full narrative installation guide on the blog: [heyvaldemar.com/install-nextcloud-with-onlyoffice-using-docker-compose/](https://www.heyvaldemar.com/install-nextcloud-with-onlyoffice-using-docker-compose/).
 
@@ -55,7 +55,7 @@ curl -fsk "https://${ONLYOFFICE_DOCUMENT_HOSTNAME}/healthcheck"   # true
 
 ## Supply chain trust
 
-Eight images ([`traefik`](https://hub.docker.com/_/traefik), [`nextcloud`](https://hub.docker.com/_/nextcloud), [`postgres`](https://hub.docker.com/_/postgres) ×2, [`redis`](https://hub.docker.com/_/redis) ×2, [`onlyoffice/documentserver`](https://hub.docker.com/r/onlyoffice/documentserver), [`rabbitmq`](https://hub.docker.com/_/rabbitmq)) pinned to `tag@sha256:<digest>` as interpolation defaults in the compose `x-images` block. `git pull` alone delivers the tested combination; an `*_IMAGE_TAG` variable in `.env` overrides deliberately.
+Five images ([`traefik`](https://hub.docker.com/_/traefik), [`nextcloud`](https://hub.docker.com/_/nextcloud), [`postgres`](https://hub.docker.com/_/postgres), [`redis`](https://hub.docker.com/_/redis), [`onlyoffice/documentserver`](https://hub.docker.com/r/onlyoffice/documentserver)) pinned to `tag@sha256:<digest>` as interpolation defaults in the compose `x-images` block. `git pull` alone delivers the tested combination; an `*_IMAGE_TAG` variable in `.env` overrides deliberately.
 
 Two override levels exist per image. `<PREFIX>_IMAGE_VERSION` in `.env` swaps only the version of that image (Compose then pulls the tag, without a digest) and leaves every other pin as tested; `<PREFIX>_IMAGE_TAG` replaces the whole reference, digest included. The variable names are listed in `.env.example`. Nested defaults need Docker Compose v2.5 or newer (2022); v2.0 to v2.4 leave the inner `${...}` unexpanded and `docker compose up` fails with an invalid reference instead of deploying something unexpected.
 
@@ -103,11 +103,11 @@ Every service runs with `security_opt: no-new-privileges:true`, so a process can
 
 ## Testing
 
-The [Deployment Verification](https://github.com/heyvaldemar/nextcloud-onlyoffice-traefik-letsencrypt-docker-compose/actions/workflows/deployment-verification.yml?query=branch%3Amain) workflow runs on every push, pull request, and every day at 06:00 UTC: shellcheck + actionlint, Trivy scans of the pinned images, the weekly freshness check, and a deploy-and-test job that boots all nine services with ephemeral credentials and requires Nextcloud's `status.php` to report `installed:true` and the ONLYOFFICE `/healthcheck` to return `true`, both through Traefik.
+The [Deployment Verification](https://github.com/heyvaldemar/nextcloud-onlyoffice-traefik-letsencrypt-docker-compose/actions/workflows/deployment-verification.yml?query=branch%3Amain) workflow runs on every push, pull request, and every day at 06:00 UTC: shellcheck + actionlint, Trivy scans of the pinned images, the weekly freshness check, and a deploy-and-test job that boots the whole stack with ephemeral credentials and requires Nextcloud's `status.php` to report `installed:true` and the ONLYOFFICE `/healthcheck` to return `true`, both through Traefik.
 
-### RabbitMQ upgrades, proven
+### The document server on its own, proven
 
-`tests/e2e-rabbitmq-upgrade.sh` starts the previous RabbitMQ line (the newest 4.3) on a throwaway volume, writes a durable queue with a small and a 16 KiB persistent message, stops it cleanly, then starts the image this template pins on the same volume and requires both messages back byte for byte; a third message and a restart show the mixed store starting again. CI runs it as its own job. Note what it does not claim: the broker in the compose file has no fixed hostname, RabbitMQ keeps its data under the hostname, and a recreated container is therefore a new node beside the old directory. A host upgrade crosses the version with a fresh node, which the stack-level upgrade drill and the check on the broker's version cover; the script covers the data directory itself. ONLYOFFICE Docs 10.0 (the Community image) holds no connection to the broker in this stack, so the queue state is not something an upgrade can lose.
+ONLYOFFICE Docs 10.0 Community needs no PostgreSQL, Redis or RabbitMQ: its image ignores `DB_*`, `REDIS_SERVER_*` and `AMQP_*` unless it is a commercial edition, and ONLYOFFICE's README lists them as Enterprise and Developer parameters. Releases up to v2.3.0 ran all three beside it anyway; they held nothing (0 tables, 0 keys, 0 broker connections) and the document server's healthcheck was true throughout. `tests/e2e-document-server-standalone.sh` runs against the live stack in CI and checks that the image is the Community edition, that no such variable reaches the container (and that the check would notice one), and that a recreate keeps what is on the named volumes and drops what is not. To run a commercial edition (`onlyoffice/documentserver-de` or `-ee`) with a database, a broker and a cache, use ONLYOFFICE's own `docker-compose.developer.yml` or `docker-compose.enterprise.yml` as the starting point.
 
 ### Backup and restore, proven
 
@@ -123,9 +123,9 @@ It stops the database container briefly to prove failure detection. Run it on a 
 ## Security notes
 
 - Credentials are read from `.env` at deploy time; `.env` is gitignored and compose fails fast on missing required variables.
-- **Pre-rotation advisory.** Releases before v1.0.0 (2026-08-31) shipped a tracked `.env` with generated-looking passwords for the database, Redis, the Nextcloud admin, ONLYOFFICE, and RabbitMQ. Rotate them all if your deployment reused them.
+- **Pre-rotation advisory.** Releases before v1.0.0 (2026-08-31) shipped a tracked `.env` with generated-looking passwords for the database, Redis, the Nextcloud admin, ONLYOFFICE, and RabbitMQ (RabbitMQ is gone since v3.0.0). Rotate them all if your deployment reused them.
 - JWT auth between Nextcloud and ONLYOFFICE is enabled by default (`JWT_ENABLED: true`): without it, anyone who can reach the document server can feed it documents.
-- Databases, Redis, and RabbitMQ listen only on internal networks.
+- The database and Redis listen only on internal networks.
 
 ---
 
