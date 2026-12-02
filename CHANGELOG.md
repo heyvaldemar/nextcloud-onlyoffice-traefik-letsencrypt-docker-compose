@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_(no unreleased changes yet)_
+
+## [3.0.0] - 2026-12-02
+
 ### Before upgrading
 
 - **Three services and their volumes are gone: a PostgreSQL, a Redis and a RabbitMQ that ONLYOFFICE Docs never used.** That is the one disruption of this major, and `update.sh` will not cross it on its own: run `./update.sh --allow-major` after reading this. It runs `docker compose up -d --remove-orphans`, which stops and removes the three containers (with a plain `git pull`, add `--remove-orphans` yourself). Their three volumes stay on disk, unused, until you remove them. Nothing in them is ONLYOFFICE's (see below), so there is nothing to back up for this change and nothing to copy out:
